@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <title>Flappy 2048 Multiplayer</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <style>
+    body { margin:0; background:tan; font-family:Arial; display:flex; flex-direction:column; align-items:center; }
+    #topUI { background:#ffffffcc; width:100%; max-width:500px; padding:10px; border-radius:12px; margin-top:10px; text-align:center; }
+    #gameBox { margin-top:10px; border:4px solid white; border-radius:12px; overflow:hidden; transition:all 0.3s; }
+    canvas { display:block; background:#70c5ce; }
+    button, input { margin-top:6px; padding:6px 10px; border:none; border-radius:8px; }
+  </style>
+</head>
+<body>
+
+<div id="topUI">
+  <div>Score: <span id="score">0</span> | High (Tile): <span id="high">0</span></div>
+  <div>🌍 Online Room Scores:</div>
+  <div id="leaderboard">Not in room</div>
+
+  <button onclick="toggleSize()">Expand / Shrink Game</button>
+
+  <div>👥 Friend Mode</div>
+  <input id="roomInput" placeholder="Enter room code">
+  <button onclick="createRoom()">Create Room</button>
+  <button onclick="joinRoom()">Join Room</button>
+  <div id="roomStatus"></div>
+</div>
+
+<div id="gameBox">
+  <canvas id="gameCanvas" width="400" height="450"></canvas>
+</div>
+
+<script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-database-compat.js"></script>
+<script>
+// ⚠️ IMPORTANT SETUP FOR REAL ONLINE MODE:
+// 1. Go to https://console.firebase.google.com
+// 2. Create a project
+// 3. Enable Realtime Database
+// 4. Replace the firebaseConfig values below with YOUR project info
+// 5. Deploy this file to GitHub Pages / Netlify to get a public link
+// Then you can share the link with friends and play together 🌍
+
+const firebaseConfig = {
+  apiKey: "YOUR_API_KEY",
+  authDomain: "YOUR_PROJECT_ID.firebaseapp.com",
+  databaseURL: "https://YOUR_PROJECT_ID-default-rtdb.firebaseio.com",
+  projectId: "YOUR_PROJECT_ID",
+  storageBucket: "YOUR_PROJECT_ID.appspot.com",
+  messagingSenderId: "SENDER_ID",
+  appId: "APP_ID"
+};
+firebase.initializeApp(firebaseConfig);
+const db = firebase.database();
+
+const canvas = document.getElementById("gameCanvas");
+const ctx = canvas.getContext("2d");
+
+let bird, pipes, frame, score;
+let expanded = false;
+let room = null;
+
+let gravity = 0.47;  // slightly faster fall
+let lift = -9.5;     // slightly higher jump
+let speed = 2.0;     // slightly slower pipe speed
+let maxFall = 7;
+let damping = 0.99;
+
+let highScore = localStorage.getItem("flappy2048_high") || 0;
+document.getElementById("high").innerText = highScore;
+
+function createRoom(){
+  room = document.getElementById("roomInput").value || Math.floor(Math.random()*10000);
+  db.ref('rooms/'+room+'/scores').set([]);
+  document.getElementById("roomStatus").innerText = "Created room: " + room;
+  updateLeaderboard();
+}
+
+function joinRoom(){
+  room = document.getElementById("roomInput").value;
+  if(room){
+    document.getElementById("roomStatus").innerText = "Joined room: " + room;
+    updateLeaderboard();
+  }
+}
+
+function updateLeaderboard(){
+  if(!room) return;
+  db.ref('rooms/'+room+'/scores').on('value', snapshot => {
+    let data = snapshot.val() || [];
+    data.sort((a,b)=>b-a);
+    document.getElementById("leaderboard").innerHTML = data.slice(0,5).join("<br>");
+  });
+}
+
+function submitScore(s){
+  if(!room) return;
+  db.ref('rooms/'+room+'/scores').once('value').then(snapshot => {
+    let data = snapshot.val() || [];
+    data.push(s);
+    db.ref('rooms/'+room+'/scores').set(data);
+  });
+}
+
+function toggleSize(){
+  expanded = !expanded;
+  canvas.width = expanded ? 600 : 400;
+  canvas.height = expanded ? 700 : 450;
+}
+
+function init() {
+  bird = { x:80, y:200, v:0, size:35, value:2 };
+  pipes = [];
+  frame = 0;
+  score = 0;
+}
+
+function spawnPipe() {
+  let gap = 180;
+  let top = Math.random()*180+60;
+  pipes.push({ x:canvas.width, top, bottom:top+gap, passed:false });
+}
+
+function update() {
+  frame++;
+  bird.v += gravity;
+  bird.v *= damping;
+  if(bird.v > maxFall) bird.v = maxFall;
+  bird.y += bird.v;
+
+  if(frame % 110 === 0) spawnPipe();
+
+  pipes.forEach(p => {
+    p.x -= speed;
+    if(bird.x < p.x+50 && bird.x+bird.size > p.x && (bird.y < p.top || bird.y+bird.size > p.bottom)) gameOver();
+    if(!p.passed && p.x+50 < bird.x){ p.passed=true; bird.value*=2; score++; }
+  });
+
+  pipes = pipes.filter(p=>p.x>-60);
+  if(bird.y>canvas.height || bird.y<0) gameOver();
+  document.getElementById("score").innerText = score;
+}
+
+function draw() {
+  ctx.clearRect(0,0,canvas.width,canvas.height);
+  ctx.fillStyle="#f1c40f"; ctx.fillRect(bird.x,bird.y,bird.size,bird.size);
+  ctx.fillStyle="black"; ctx.fillText(bird.value,bird.x+5,bird.y+22);
+  ctx.fillStyle="green";
+  pipes.forEach(p=>{ ctx.fillRect(p.x,0,50,p.top); ctx.fillRect(p.x,p.bottom,50,canvas.height); });
+}
+
+function loop(){ update(); draw(); requestAnimationFrame(loop); }
+
+function gameOver(){
+  if(bird.value>highScore){ highScore=bird.value; localStorage.setItem("flappy2048_high",highScore); }
+  submitScore(score);
+  document.getElementById("high").innerText=highScore;
+  init();
+}
+
+function flap(){ bird.v += lift; }
+window.addEventListener("keydown", flap);
+canvas.addEventListener("click", flap);
+
+init(); loop();
+</script>
+</body>
+</html>
